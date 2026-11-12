@@ -4,7 +4,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 
@@ -22,21 +21,25 @@ const allowedFiles = [
   'src/workspaceUI.js',
 ].sort();
 
-function runNpm(args, cwd) {
+function runNpm(args, cwd, cacheDir) {
   const npmCli = process.env.npm_execpath;
   assert.ok(npmCli, 'npm_execpath is present when package tests run through npm');
   return childProcess.execFileSync(process.execPath, [npmCli, ...args], {
     cwd,
     encoding: 'utf8',
+    env: { ...process.env, npm_config_cache: cacheDir },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
 
 test('packed package installs offline and exposes only the supported API', () => {
-  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-gui-package-'));
+  const scratch = path.join(projectRoot, '.scratch');
+  fs.mkdirSync(scratch, { recursive: true });
+  const temporaryRoot = fs.mkdtempSync(path.join(scratch, 'cockpit-gui-package-'));
   try {
     const packDir = path.join(temporaryRoot, 'pack');
     const consumerDir = path.join(temporaryRoot, 'consumer');
+    const cacheDir = path.join(temporaryRoot, 'npm-cache');
     fs.mkdirSync(packDir);
     fs.mkdirSync(consumerDir);
     fs.writeFileSync(path.join(consumerDir, 'package.json'), JSON.stringify({
@@ -47,7 +50,7 @@ test('packed package installs offline and exposes only the supported API', () =>
 
     const packed = JSON.parse(runNpm([
       'pack', '--json', '--pack-destination', packDir,
-    ], projectRoot))[0];
+    ], projectRoot, cacheDir))[0];
     assert.ok(packed.files.some(file => file.path === 'LICENSE'));
     assert.deepEqual(packed.files.map(file => file.path).sort(), allowedFiles);
     assert.equal(packed.bundled.length, 0);
@@ -56,7 +59,7 @@ test('packed package installs offline and exposes only the supported API', () =>
     runNpm([
       'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund',
       '--prefix', consumerDir, tarball,
-    ], consumerDir);
+    ], consumerDir, cacheDir);
 
     const installedDir = path.join(consumerDir, 'node_modules', '@cockpit', 'gui');
     const metadata = JSON.parse(fs.readFileSync(path.join(installedDir, 'package.json'), 'utf8'));
@@ -144,13 +147,13 @@ test('packed package installs offline and exposes only the supported API', () =>
       /Supported entry points/,
     );
   } finally {
-    const tempBase = fs.realpathSync(os.tmpdir());
+    const tempBase = fs.realpathSync(scratch);
     const tempTarget = fs.realpathSync(temporaryRoot);
     const relativeTarget = path.relative(tempBase, tempTarget);
     assert.ok(
       relativeTarget && relativeTarget !== '..' &&
       !relativeTarget.startsWith('..' + path.sep) && !path.isAbsolute(relativeTarget),
-      'temporary test cleanup target stays below the OS temp directory',
+      'temporary test cleanup target stays below repository .scratch',
     );
     fs.rmSync(temporaryRoot, { recursive: true, force: true });
   }
